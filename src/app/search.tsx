@@ -18,7 +18,7 @@ import { friendlyError } from '@/lib/errors';
 import { hintText, SPOTS } from '@/lib/game';
 import { buzz } from '@/lib/haptics';
 import { useToday } from '@/lib/hooks';
-import { tagName, TheirName } from '@/lib/people';
+import { tagName, TheirName, theirName } from '@/lib/people';
 import { play } from '@/lib/sound';
 import { memberName, useStore } from '@/lib/store';
 import { fonts, MEMBER_WOOL, useSkin, wool } from '@/theme';
@@ -61,7 +61,7 @@ export default function SearchScreen() {
     return (
       <Linen>
         <View style={[styles.found, { paddingTop: insets.top + 20, paddingBottom: insets.bottom + 24 }]}>
-          <Animated.View entering={ZoomIn.springify().damping(12)} style={{ alignItems: 'center', gap: 14 }}>
+          <Animated.View entering={ZoomIn.springify().damping(12)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14 }}>
             <View style={{ height: 280 }}>
               <CatView ground size={310} mood={found ? 'yum' : 'idle'} moodKey={found ? 1 : 0} scarf={cat.scarf} bandage={found} active={focused} light={nightLight} />
             </View>
@@ -92,7 +92,7 @@ export default function SearchScreen() {
       } else if (res.result === 'spotted') {
         play('boop');
         buzz('oops');
-        setLast({ spot, tone: 'spotted', text: `You saw her at the ${name}! But she’s shy and slipped away. She’ll only come out when your partner helps look too.` });
+        setLast({ spot, tone: 'spotted', text: `You saw her at the ${name}! But she’s shy and slipped away. She’ll only come out when ${theirName(members.find((m) => m.user_id !== userId)?.display_name)} helps look too.` });
       } else {
         setLast({ spot, tone: 'miss', text: `Not at the ${name}. ${hintText(res.hint, cat.name)}` });
       }

@@ -32,7 +32,7 @@ export function ToyBox({ visible, onClose, onYarn, onTrick }: { visible: boolean
   const cell = (width - 16 - 44 - 12) / 2;
   return (
     <Sheet visible={visible} onClose={onClose} title="Toy box">
-      <View style={[styles.wish, { backgroundColor: s.night ? 'rgba(20,12,36,0.28)' : 'rgba(226,150,90,0.14)' }]} accessible accessibilityLabel={wished ? 'Today’s wish came true' : `Today’s wish: ${wish.text}. ${wish.hint}`}>
+      <View style={[styles.wish, { backgroundColor: s.night ? 'rgba(20,12,36,0.28)' : 'rgba(226,150,90,0.14)' }]} accessible accessibilityLabel={wished ? 'Today’s wish came true' : `Today’s wish: “${wish.text}” ${wish.hint}`}>
         <Image source={ART[wished ? 'star' : wish.art]} style={{ width: 36, height: 36 }} contentFit="contain" />
         <View style={{ flex: 1 }}>
           <Strong style={{ fontSize: 15, lineHeight: 20 }}>{wished ? 'Her wish came true!' : `“${wish.text}”`}</Strong>

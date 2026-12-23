@@ -2,12 +2,12 @@ import { getCalendars } from 'expo-localization';
 
 export type Tod = 'morning' | 'day' | 'evening' | 'night';
 
-/** Time of day from the phone's clock: drives the window, lights and greeting. */
+/** Time of day on the phone's clock, for her hello. */
 export function todFromDate(d: Date): Tod {
   const h = d.getHours();
   if (h >= 5 && h < 10) return 'morning';
   if (h >= 10 && h < 17) return 'day';
-  if (h >= 17 && h < 20) return 'evening';
+  if (h >= 17 && h < 23) return 'evening';
   return 'night';
 }
 

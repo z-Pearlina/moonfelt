@@ -41,12 +41,14 @@ export function Beads({ code, size = 46 }: { code: string; size?: number }) {
 
 function Bead({ c, i, size }: { c: string; i: number; size: number }) {
   return (
-    <Animated.View entering={ZoomIn.delay(60 * i).springify()} style={{ width: size + 3, height: size + 3, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: `${[-4, 3, -2, 5, -3, 2][i % 6]}deg` }] }}>
-      <View style={{ position: 'absolute', width: size * 0.76, height: size * 0.76, borderRadius: size * 0.2, boxShadow: '0px 2px 4px rgba(84,42,18,0.34)' }} />
-      <Image source={ART.bead} style={{ position: 'absolute', width: size * 1.34, height: size * 1.34 }} contentFit="contain" />
-      <Text maxFontSizeMultiplier={1} style={{ fontFamily: fonts.display, fontSize: size * 0.5, lineHeight: size * 0.66, color: TINTS[i % TINTS.length] }}>
-        {c}
-      </Text>
+    <Animated.View entering={ZoomIn.delay(60 * i).springify()}>
+      <View style={{ width: size + 3, height: size + 3, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: `${[-4, 3, -2, 5, -3, 2][i % 6]}deg` }] }}>
+        <View style={{ position: 'absolute', width: size * 0.76, height: size * 0.76, borderRadius: size * 0.2, boxShadow: '0px 2px 4px rgba(84,42,18,0.34)' }} />
+        <Image source={ART.bead} style={{ position: 'absolute', width: size * 1.34, height: size * 1.34 }} contentFit="contain" />
+        <Text maxFontSizeMultiplier={1} style={{ fontFamily: fonts.display, fontSize: size * 0.5, lineHeight: size * 0.66, color: TINTS[i % TINTS.length] }}>
+          {c}
+        </Text>
+      </View>
     </Animated.View>
   );
 }

@@ -1,9 +1,9 @@
-import type { RealtimeChannel } from '@supabase/supabase-js';
+import { isAuthRetryableFetchError, type RealtimeChannel } from '@supabase/supabase-js';
 import { AppState } from 'react-native';
 import { create } from 'zustand';
 
 import { english } from './bidi';
-import { friendlyError } from './errors';
+import { friendlyError, NO_CONNECTION } from './errors';
 import { gameOf, scoreText } from './games';
 import { ROOMS, SCARVES, SPOTS } from './game';
 import { cancelAllCatNotifications, scheduleCatNotifications } from './notifications';
@@ -25,6 +25,8 @@ type State = {
   cat: Cat | null;
   quests: Quest[];
   completions: Completion[];
+  /** finished quests from before `completions` begins */
+  doneBefore: number;
   inventory: string[];
   activity: Activity[];
   scores: Score[];
@@ -66,10 +68,13 @@ type Actions = {
   leaveNote: (text: string) => Promise<void>;
 };
 
-const EMPTY = { home: null, members: [], cat: null, quests: [], completions: [], inventory: [], activity: [], scores: [], treasures: [], quilt: [] };
+const EMPTY = { home: null, members: [], cat: null, quests: [], completions: [], doneBefore: 0, inventory: [], activity: [], scores: [], treasures: [], quilt: [] };
 const LOG = 200;
 
 let channel: RealtimeChannel | null = null;
+/** the home our channel listens to */
+let tuned: string | null = null;
+let starting: Promise<void> | null = null;
 let toastId = 0;
 
 function must<T>(res: { data: T | null; error: { message: string } | null }): T {
@@ -89,17 +94,73 @@ export const useStore = create<State & Actions>()((set, get) => {
     const { userId } = get();
     if (!a.user_id || a.user_id === userId) {
       if (a.kind === 'ran_away' || a.kind === 'got_sick') get().toast(describeActivity(a, get()), 'bad');
+      // whoever finished the last quest has already heard the good news
+      if (a.kind === 'streak' && get().activity.find((x) => x.kind === 'quest')?.user_id !== userId) get().toast(describeActivity(a, get()), 'fish');
       return;
     }
     if (a.kind === 'pet' || a.kind === 'set') return;
+    const { home, members } = get();
+    if (home && a.kind !== 'left' && !members.some((m) => m.user_id === a.user_id)) {
+      // back with a new phone: learn their name first
+      fetchHome(home.id).then(() => get().toast(describeActivity(a, get()), 'good')).catch(handleMembershipLoss);
+      return;
+    }
     get().toast(describeActivity(a, get()), a.kind === 'found' || a.kind === 'note' ? 'good' : a.kind === 'game' || a.kind === 'treasure' ? 'star' : 'info');
   };
 
+  /** Practice mode swaps the actions below. Whatever the server still answers after that is ignored. */
+  const online = () => get().loadHome === loadHome;
+
+  /** Everything about a home, fresh from the server. */
+  const fetchHome = async (homeId: string) => {
+    const since = addDays(dayIn('UTC'), -60);
+    const [h, m, q, qc, inv, act, cat, kept, gs, tr, all] = await Promise.all([
+      supabase.from('homes').select('*').eq('id', homeId).single(),
+      supabase.from('home_members').select('*').eq('home_id', homeId).order('joined_at'),
+      supabase.from('quests').select('*').eq('home_id', homeId).order('created_at'),
+      supabase.from('quest_completions').select('*').eq('home_id', homeId).gte('day', since),
+      supabase.from('inventory').select('item').eq('home_id', homeId),
+      supabase.from('activity').select('*').eq('home_id', homeId).order('created_at', { ascending: false }).limit(LOG),
+      supabase.rpc('refresh_cat', { p_home: homeId }),
+      supabase.from('activity').select('*').eq('home_id', homeId).eq('kind', 'streak').order('created_at').limit(1000),
+      supabase.from('game_scores').select('*').eq('home_id', homeId),
+      supabase.from('treasures').select('*').eq('home_id', homeId).order('found_at'),
+      supabase.from('quest_completions').select('*', { count: 'exact', head: true }).eq('home_id', homeId),
+    ]);
+    const home = must<Home>(h);
+    const catRow = must<Cat>(cat);
+    if (!online()) return;
+    const recent = must<Completion[]>(qc) ?? [];
+    set({
+      home,
+      members: must<Member[]>(m) ?? [],
+      quests: must<Quest[]>(q) ?? [],
+      completions: recent,
+      doneBefore: Math.max(0, (all.count ?? 0) - recent.length),
+      inventory: (must<{ item: string }[]>(inv) ?? []).map((r) => r.item),
+      activity: must<Activity[]>(act) ?? [],
+      quilt: (must<Activity[]>(kept) ?? []).reduce((days: string[], a) => addPatch(days, a, home.timezone), []),
+      // a project that still has the first database simply has no games yet
+      scores: gs.error ? [] : ((gs.data as Score[]) ?? []),
+      treasures: tr.error ? [] : ((tr.data as Treasure[]) ?? []),
+      oldDatabase: !!(gs.error || tr.error),
+      cat: catRow,
+    });
+    void remind(catRow);
+  };
+
   const subscribe = (homeId: string) => {
+    if (channel && tuned === homeId && channel.state === 'joined') return;
     if (channel) void supabase.removeChannel(channel);
+    tuned = homeId;
     const f = `home_id=eq.${homeId}`;
     channel = supabase
       .channel(`home:${homeId}:${Date.now()}`)
+      .on('system', {}, (p: { extension?: string; status?: string }) => {
+        // from now on we hear everything. Whatever happened before that, or while the line was down, is fetched once
+        if (p.extension !== 'postgres_changes' || p.status !== 'ok' || get().home?.id !== homeId) return;
+        fetchHome(homeId).catch(handleMembershipLoss);
+      })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'cats', filter: f }, (p) => {
         const cat = p.new as Cat;
         set({ cat });
@@ -111,7 +172,7 @@ export const useStore = create<State & Actions>()((set, get) => {
       })
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'quests' }, (p) => {
         const id = (p.old as Partial<Quest>).id;
-        if (id) set((s) => ({ quests: s.quests.filter((x) => x.id !== id), completions: s.completions.filter((c) => c.quest_id !== id) }));
+        if (id) set((s) => ({ quests: s.quests.filter((x) => x.id !== id) }));
       })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'quest_completions', filter: f }, (p) => {
         const c = p.new as Completion;
@@ -166,6 +227,7 @@ export const useStore = create<State & Actions>()((set, get) => {
   const clearHome = () => {
     if (channel) void supabase.removeChannel(channel);
     channel = null;
+    tuned = null;
     void cancelAllCatNotifications();
     set({ ...EMPTY });
   };
@@ -178,6 +240,22 @@ export const useStore = create<State & Actions>()((set, get) => {
 
   const handleMembershipLoss = (e: unknown) => {
     if (e instanceof Error && /not_member/.test(e.message)) clearHome();
+  };
+
+  const loadHome = async (homeId: string) => {
+    await fetchHome(homeId);
+    if (!online()) return;
+    subscribe(homeId);
+    // tidy up one-off quests finished more than three days ago
+    const today = dayIn(get().home?.timezone ?? 'UTC');
+    const stale = get().quests.filter(
+      (x) => x.repeat === 'once' && get().completions.some((c) => c.quest_id === x.id && c.day < addDays(today, -3)),
+    );
+    if (stale.length) {
+      void supabase.from('quests').delete().in('id', stale.map((x) => x.id)).then(() => {
+        set((s) => ({ quests: s.quests.filter((x) => !stale.some((y) => y.id === x.id)) }));
+      });
+    }
   };
 
   return {
@@ -196,84 +274,64 @@ export const useStore = create<State & Actions>()((set, get) => {
         set({ phase: 'ready', needsSetup: true, bootError: null });
         return;
       }
-      set({ phase: 'booting', bootError: null });
-      try {
-        const signIn = async () => {
-          const { data, error } = await supabase.auth.signInAnonymously();
-          if (error) throw error;
-          return data.user?.id ?? null;
-        };
-        const { data } = await supabase.auth.getSession();
-        let uid = data.session?.user?.id ?? null;
-        if (!uid) uid = await signIn();
-        if (!uid) throw new Error('not_authenticated');
+      // a second try happens behind the "no internet" page, not behind an empty screen
+      if (get().phase !== 'error') set({ phase: 'booting', bootError: null });
+      const start = async () => {
+        try {
+          const signIn = async () => {
+            const { data, error } = await supabase.auth.signInAnonymously();
+            if (error) throw error;
+            return data.user?.id ?? null;
+          };
+          const { data, error: stale } = await supabase.auth.getSession();
+          // the sign-in is still there and only couldn't be renewed right now: never swap it for a new person
+          if (stale && isAuthRetryableFetchError(stale)) throw stale;
+          let uid = data.session?.user?.id ?? null;
+          if (!uid) uid = await signIn();
+          if (!uid) throw new Error('not_authenticated');
 
-        let res = await supabase.from('home_members').select('home_id').eq('user_id', uid).maybeSingle();
-        if (res.error && /jwt|token|auth/i.test(res.error.message)) {
-          // stale session: start a fresh anonymous one (the invite code brings you back)
-          await supabase.auth.signOut();
-          uid = await signIn();
-          res = await supabase.from('home_members').select('home_id').eq('user_id', uid ?? '').maybeSingle();
+          let res = await supabase.from('home_members').select('home_id').eq('user_id', uid).maybeSingle();
+          if (res.error && /jwt|token|auth/i.test(res.error.message)) {
+            // the key is out of date: renew it, and only start over if that is impossible (the invite code brings you back)
+            const renewed = await supabase.auth.refreshSession();
+            if (renewed.error && isAuthRetryableFetchError(renewed.error)) throw renewed.error;
+            uid = renewed.data.session?.user?.id ?? null;
+            if (!uid) {
+              await supabase.auth.signOut();
+              uid = await signIn();
+            }
+            res = await supabase.from('home_members').select('home_id').eq('user_id', uid ?? '').maybeSingle();
+          }
+          if (res.error) throw new Error(res.error.message);
+          if (!online()) return;
+          set({ userId: uid });
+          if (res.data?.home_id) await loadHome(res.data.home_id);
+          else clearHome();
+          if (online()) set({ phase: 'ready', bootError: null });
+        } catch (e) {
+          if (online()) set({ phase: 'error', bootError: friendlyError(e) });
         }
-        if (res.error) throw new Error(res.error.message);
-        set({ userId: uid });
-        if (res.data?.home_id) await get().loadHome(res.data.home_id);
-        else clearHome();
-        set({ phase: 'ready' });
-      } catch (e) {
-        set({ phase: 'error', bootError: friendlyError(e) });
-      }
+      };
+      starting ??= start().finally(() => {
+        starting = null;
+      });
+      // nobody should stare at the splash screen forever. If the answer still comes later, the app simply opens
+      const late = new Promise<void>((done) => {
+        setTimeout(() => {
+          if (get().phase === 'booting') set({ phase: 'error', bootError: NO_CONNECTION });
+          done();
+        }, 12_000);
+      });
+      await Promise.race([starting, late]);
     },
 
-    async loadHome(homeId) {
-      const since = addDays(dayIn('UTC'), -60);
-      const [h, m, q, qc, inv, act, cat, kept, gs, tr] = await Promise.all([
-        supabase.from('homes').select('*').eq('id', homeId).single(),
-        supabase.from('home_members').select('*').eq('home_id', homeId).order('joined_at'),
-        supabase.from('quests').select('*').eq('home_id', homeId).order('created_at'),
-        supabase.from('quest_completions').select('*').eq('home_id', homeId).gte('day', since),
-        supabase.from('inventory').select('item').eq('home_id', homeId),
-        supabase.from('activity').select('*').eq('home_id', homeId).order('created_at', { ascending: false }).limit(LOG),
-        supabase.rpc('refresh_cat', { p_home: homeId }),
-        supabase.from('activity').select('*').eq('home_id', homeId).eq('kind', 'streak').order('created_at').limit(1000),
-        supabase.from('game_scores').select('*').eq('home_id', homeId),
-        supabase.from('treasures').select('*').eq('home_id', homeId).order('found_at'),
-      ]);
-      const home = must<Home>(h);
-      const catRow = must<Cat>(cat);
-      set({
-        home,
-        members: must<Member[]>(m) ?? [],
-        quests: must<Quest[]>(q) ?? [],
-        completions: must<Completion[]>(qc) ?? [],
-        inventory: (must<{ item: string }[]>(inv) ?? []).map((r) => r.item),
-        activity: must<Activity[]>(act) ?? [],
-        quilt: (must<Activity[]>(kept) ?? []).reduce((days: string[], a) => addPatch(days, a, home.timezone), []),
-        // a project that still has the first database simply has no games yet
-        scores: gs.error ? [] : ((gs.data as Score[]) ?? []),
-        treasures: tr.error ? [] : ((tr.data as Treasure[]) ?? []),
-        oldDatabase: !!(gs.error || tr.error),
-        cat: catRow,
-      });
-      subscribe(homeId);
-      void remind(catRow);
-      // tidy up one-off quests finished more than three days ago
-      const today = dayIn(home.timezone);
-      const stale = get().quests.filter(
-        (x) => x.repeat === 'once' && get().completions.some((c) => c.quest_id === x.id && c.day < addDays(today, -3)),
-      );
-      if (stale.length) {
-        void supabase.from('quests').delete().in('id', stale.map((x) => x.id)).then(() => {
-          set((s) => ({ quests: s.quests.filter((x) => !stale.some((y) => y.id === x.id)) }));
-        });
-      }
-    },
+    loadHome,
 
     async reload() {
       const home = get().home;
       if (!home) return;
       try {
-        await get().loadHome(home.id);
+        await loadHome(home.id);
       } catch (e) {
         handleMembershipLoss(e);
       }
@@ -309,7 +367,7 @@ export const useStore = create<State & Actions>()((set, get) => {
           p_timezone: deviceTimeZone(),
         }),
       );
-      await get().loadHome(id);
+      await loadHome(id);
     },
 
     async previewHome(code) {
@@ -318,14 +376,14 @@ export const useStore = create<State & Actions>()((set, get) => {
 
     async joinHome(code) {
       const id = must<string>(await supabase.rpc('join_home', { p_code: code.trim().toUpperCase(), p_display_name: get().draftName.trim() }));
-      await get().loadHome(id);
+      await loadHome(id);
     },
 
     async reclaimSpot(code, oldUser) {
       const id = must<string>(
         await supabase.rpc('reclaim_spot', { p_code: code.trim().toUpperCase(), p_old_user: oldUser, p_display_name: get().draftName.trim() }),
       );
-      await get().loadHome(id);
+      await loadHome(id);
     },
 
     async catAction(action) {
@@ -518,7 +576,7 @@ export function describeActivity(a: Activity, s: Pick<State, 'members' | 'userId
     case 'joined':
       return `${who} joined the home`;
     case 'left':
-      return `${who} left the home`;
+      return `${d.name ? TheirName(String(d.name)) : who} moved out`;
     case 'reclaimed':
       return `${who} came back`;
     case 'feed':

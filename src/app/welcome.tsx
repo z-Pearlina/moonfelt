@@ -18,7 +18,7 @@ import { makeStage } from '@/components/room/stage';
 import { useTilt } from '@/components/room/tilt';
 import { APP_NAME } from '@/lib/brand';
 import { useDaylight } from '@/lib/daylight';
-import { isDemo, isPractice, startDemo } from '@/lib/demo';
+import { isDemo, isPractice, startDemo, TO_REAL_PARTNER } from '@/lib/demo';
 import { purr } from '@/lib/sound';
 import { useStore } from '@/lib/store';
 import { deviceTimeZone, dayIn } from '@/lib/time';
@@ -81,11 +81,13 @@ export default function Welcome() {
         }}
       />
       {/* the sign hangs above the window, never in front of it */}
-      <Animated.View entering={FadeInUp.duration(600)} style={[styles.sign, { top: insets.top + 6, transformOrigin: ['50%', 0, 0] }, swing]}>
-        <Felt radius={27} inset={6.5} style={{ paddingHorizontal: 28, paddingTop: 5, paddingBottom: short ? 7 : 11, alignItems: 'center' }}>
-          <Embroidered text={APP_NAME} size={short ? 28 : 32} sew clear maxWidth={width - 110} />
-          {short ? null : <Body style={{ fontSize: 14, lineHeight: 18, color: skin.ink2, textAlign: 'center', marginTop: -2 }}>One kitten, raised by two</Body>}
-        </Felt>
+      <Animated.View entering={FadeInUp.duration(600)} style={[styles.sign, { top: insets.top + 6 }]}>
+        <Animated.View style={[{ transformOrigin: ['50%', 0, 0] }, swing]}>
+          <Felt radius={27} inset={6.5} style={{ paddingHorizontal: 28, paddingTop: 5, paddingBottom: short ? 7 : 11, alignItems: 'center' }}>
+            <Embroidered text={APP_NAME} size={short ? 28 : 32} sew clear maxWidth={width - 110} />
+            {short ? null : <Body style={{ fontSize: 14, lineHeight: 18, color: skin.ink2, textAlign: 'center', marginTop: -2 }}>One kitten, raised by two</Body>}
+          </Felt>
+        </Animated.View>
       </Animated.View>
       <Animated.View entering={FadeInDown.delay(250).duration(500)} style={[styles.footer, { bottom: under }]}>
         {practice ? (
@@ -114,7 +116,7 @@ export default function Welcome() {
         <Felt radius={28} inset={8} style={{ padding: 24, gap: 10 }}>
           <Heading style={{ textAlign: 'center' }}>Two phones, one kitten</Heading>
           <Body>For now a pretend partner helps you. Your kitten lives on this phone and waits for you here.</Body>
-          <Body>To raise one with your real partner, the app needs its own small, free home online. The README explains it step by step. After that, both of you just need a code.</Body>
+          <Body>{TO_REAL_PARTNER}</Body>
           <FeltButton label="Got it" onPress={() => setHelp(false)} style={{ marginTop: 6 }} />
         </Felt>
       </Dialog>

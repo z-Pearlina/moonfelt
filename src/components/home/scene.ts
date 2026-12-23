@@ -27,17 +27,27 @@ export function useScene(stroll: Stroll) {
   const take = useRef(0);
   const keys = useRef(0);
   const busy = useRef(false);
-  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  /** everyone who is waiting inside a scene, and how to wake them early */
+  const waiting = useRef(new Map<ReturnType<typeof setTimeout>, () => void>());
 
   const react = useCallback((mood: CatMood | null) => setReaction(mood ? { mood, key: ++keys.current } : null), []);
 
-  const cut = useCallback(() => {
+  /** Ends the scene at once. It hears about it, so it can tidy up: a visitor still flies away. */
+  const stop = useCallback(() => {
     take.current += 1;
+    const all = [...waiting.current];
+    waiting.current.clear();
+    for (const [id, wake] of all) {
+      clearTimeout(id);
+      wake();
+    }
+  }, []);
+
+  const cut = useCallback(() => {
+    stop();
     busy.current = false;
-    timers.current.forEach(clearTimeout);
-    timers.current.clear();
     stroll.stay();
-  }, [stroll]);
+  }, [stop, stroll]);
 
   const play = useCallback(
     async (script: Script, idle = false) => {
@@ -46,12 +56,15 @@ export function useScene(stroll: Stroll) {
       busy.current = !idle;
       const wait = (ms: number) =>
         new Promise<void>((resolve, reject) => {
+          if (take.current !== mine) {
+            reject(new Cut());
+            return;
+          }
           const id = setTimeout(() => {
-            timers.current.delete(id);
-            if (take.current === mine) resolve();
-            else reject(new Cut());
+            waiting.current.delete(id);
+            resolve();
           }, ms);
-          timers.current.add(id);
+          waiting.current.set(id, () => reject(new Cut()));
         });
       const crew: Crew = {
         wait,
@@ -85,14 +98,7 @@ export function useScene(stroll: Stroll) {
   );
 
   // when the screen goes away the story simply stops
-  useEffect(() => {
-    const all = timers.current;
-    return () => {
-      take.current += 1;
-      all.forEach(clearTimeout);
-      all.clear();
-    };
-  }, []);
+  useEffect(() => stop, [stop]);
 
   return useMemo(() => ({ reaction, react, play, cut, busy }), [reaction, react, play, cut]);
 }

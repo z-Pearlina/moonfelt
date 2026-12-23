@@ -25,16 +25,17 @@ const MESSAGES: Record<string, string> = {
   gift_opened: 'You already opened today’s present. There is a new one tomorrow.',
   wish_done: 'Today’s wish already came true.',
   bad_note: 'Notes can be up to 140 letters long.',
+  server_asleep: 'Her online home has fallen asleep. Wake the project up in your Supabase dashboard, then try again.',
 };
+
+export const NO_CONNECTION = 'No connection. Check your internet and try again.';
 
 export function friendlyError(e: unknown): string {
   const raw = e instanceof Error ? e.message : typeof e === 'object' && e && 'message' in e ? String((e as { message: unknown }).message) : String(e);
   for (const code of Object.keys(MESSAGES)) {
     if (raw === code || raw.includes(code)) return MESSAGES[code];
   }
-  if (/network|fetch|timeout|offline|Failed to fetch/i.test(raw)) {
-    return 'No connection. Check your internet and try again.';
-  }
+  if (/network|fetch|timeout|timed out|offline|abort/i.test(raw)) return NO_CONNECTION;
   if (/could not find the (function|table)|PGRST20[25]|schema cache/i.test(raw)) {
     return 'Your Supabase project needs the newest database file. The README shows how to add it.';
   }

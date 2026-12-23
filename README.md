@@ -105,6 +105,8 @@ Scan the QR code with Expo Go and tap **Adopt a kitten**. This is practice mode,
 3. Copy `.env.example` to `.env` and fill in the project URL and the *publishable* key. The secret key never belongs in the app.
 4. Restart with `npx expo start --clear`. One of you adopts a kitten, the other taps **I have a code** and threads the same six beads.
 
+Free Supabase projects are [paused](https://supabase.com/docs/guides/platform/free-project-pausing) after a quiet week. If the app says her online home has fallen asleep, open the project in the dashboard and press **Resume project**. Nothing is lost.
+
 **As an installed Android app:**
 
 ```bash
@@ -121,7 +123,7 @@ npm run typecheck
 npm run lint
 ```
 
-`supabase/tests/database.test.mjs` runs both migrations in a real Postgres and checks the rules and the security. Its first lines say how to start it.
+`supabase/tests/database.test.mjs` runs every migration in a real Postgres and checks the rules and the security. Its first lines say how to start it.
 
 ### Project layout
 

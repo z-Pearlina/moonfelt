@@ -46,7 +46,8 @@ afterAll(() => {
   expect(noise.filter((n) => /NaN|Invalid prop|not a valid|unique "key"|same key|Maximum update|could not switch/.test(n))).toEqual([]);
 });
 beforeEach(() => {
-  jest.useFakeTimers();
+  // always the middle of the day, so that "20 hours ago" is yesterday
+  jest.useFakeTimers({ now: new Date().setHours(12, 0, 0, 0) });
   travel(Date.now() - now()); // back from wherever the last test went
   pinHour(12);
 });
@@ -330,6 +331,16 @@ test('trying on, buying and wearing things', async () => {
   expect(state().inventory).toContain('room:lavender');
   await press(/^Ocean scarf/);
   expect(screen.getByText('36 more fish for the Ocean scarf')).toBeTruthy();
+});
+
+test('a scarf that is a present can be tried on, but not bought', async () => {
+  await open();
+  await go('Shop');
+  await press(/^Honey scarf, a present for six treasures/);
+  expect(screen.getByText('Not for sale, it’s a present!')).toBeTruthy();
+  expect(screen.queryByText(/^Buy for/)).toBeNull();
+  await expect(state().buyItem('scarf:honey')).rejects.toThrow('bad_item');
+  expect(state().inventory).not.toContain('scarf:honey');
 });
 
 test('renaming, settings and leaving', async () => {

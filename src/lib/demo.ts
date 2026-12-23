@@ -7,6 +7,7 @@ import { beats, gameOf, scoreText } from './games';
 import { cancelAllCatNotifications, scheduleCatNotifications } from './notifications';
 import { PARTNER, TheirName, theirName, YOU } from './people';
 import { useStore } from './store';
+import { isConfigured } from './supabase';
 import { addDays, dayIn, deviceTimeZone } from './time';
 import { countIn, SETS, setOf, TREASURES } from './treasures';
 import type { Activity, Cat, CatAction, Completion, GameId, GameResult, GiftResult, Home, Member, Quest, RoomTheme, Scarf, Score, SearchResult } from './types';
@@ -26,6 +27,10 @@ let partnerTimer: ReturnType<typeof setTimeout> | null = null;
 export const isDemo = () => on;
 /** Playing on a phone that isn't connected to a server yet: the invite code would lead nowhere. */
 export const isPractice = () => on && keep;
+/** How to get from the pretend partner to the real one. */
+export const TO_REAL_PARTNER = isConfigured
+  ? 'Close the app and open it again when you’re online, and your real home is back.'
+  : 'To raise a kitten with your real partner, give the app its own small, free home online. The README shows how.';
 export const ME = 'demo-me';
 export const THEM = 'demo-partner';
 const HOME = 'demo-home';
@@ -342,7 +347,7 @@ const actions = {
   },
   createHome: async (name: string, scarf: Scarf) => {
     const { draftName } = get();
-    set({ home: home(), members: [member(ME, draftName || YOU)], cat: newCat(name, scarf), quests: [], completions: [], inventory: [...new Set(['scarf:sunset', 'room:peach', `scarf:${scarf}`])], activity: [], scores: [], treasures: [], quilt: [] });
+    set({ home: home(), members: [member(ME, draftName || YOU)], cat: newCat(name, scarf), quests: [], completions: [], doneBefore: 0, inventory: [...new Set(['scarf:sunset', 'room:peach', `scarf:${scarf}`])], activity: [], scores: [], treasures: [], quilt: [] });
     log('created', ME, { cat: name });
     partnerJoins();
     keepVisiting();
@@ -352,7 +357,7 @@ const actions = {
   reclaimSpot: async () => begin(get().draftName || YOU),
   catAction: async (a: CatAction) => act(ME, a),
   addQuest: async (q: { title: string; ownerId: string; reward: 2 | 4 | 6; repeat: 'once' | 'daily' }) => set((s) => ({ quests: [...s.quests, { ...quest(q.ownerId, q.title.trim(), q.reward, q.repeat), created_by: ME }] })),
-  deleteQuest: async (id: string) => set((s) => ({ quests: s.quests.filter((q) => q.id !== id), completions: s.completions.filter((c) => c.quest_id !== id) })),
+  deleteQuest: async (id: string) => set((s) => ({ quests: s.quests.filter((q) => q.id !== id) })),
   completeQuest: async (q: Quest) => complete(ME, q),
   undoQuest: async (q: Quest) => {
     const row = get().completions.find((c) => c.quest_id === q.id && c.day === today());
@@ -363,7 +368,7 @@ const actions = {
   buyItem: async (item: string) => {
     const c = fresh();
     const [kind, id] = item.split(':');
-    const price = (kind === 'scarf' ? SCARVES : ROOMS).find((x) => x.id === id)?.price ?? fail('bad_item');
+    const price = (kind === 'scarf' ? SCARVES.filter((x) => x.set === undefined) : ROOMS).find((x) => x.id === id)?.price ?? fail('bad_item');
     if (c.fish < price) fail('no_fish');
     set((s) => ({ cat: { ...c, fish: c.fish - price, ...(kind === 'scarf' ? { scarf: id as Scarf } : { room: id as RoomTheme }) }, inventory: [...s.inventory, item] }));
     log('bought', ME, { item });
@@ -380,7 +385,7 @@ const actions = {
   leaveHome: async () => {
     if (partnerTimer) clearTimeout(partnerTimer);
     forget();
-    set({ home: null, members: [], cat: null, quests: [], completions: [], inventory: [], activity: [], scores: [], treasures: [], quilt: [] });
+    set({ home: null, members: [], cat: null, quests: [], completions: [], doneBefore: 0, inventory: [], activity: [], scores: [], treasures: [], quilt: [] });
   },
   search: async (spot: number) => {
     const r = look(ME, spot);
@@ -426,6 +431,7 @@ function begin(name: string) {
     cat: { ...newCat('Mishmish', 'mint'), food: 58, joy: 64, energy: 72, fish: 64, xp: 268, streak: 3, streak_day: addDays(d, -1), bonus_day: addDays(d, -1), created_at: ago(13_000) },
     quests: [...mine, ...theirs],
     completions: past,
+    doneBefore: 0,
     inventory: ['scarf:sunset', 'scarf:mint', 'scarf:berry', 'room:peach'],
     scores: [score(THEM, 'tower', 17, 1), score(THEM, 'snacks', 31, 2), score(THEM, 'stitch', 74, 0), score(ME, 'tower', 12, 2)],
     treasures: ([[8, ME, 5], [16, THEM, 3], [5, ME, 1], [20, THEM, 0]] as const).map(([treasure, found_by, ago_]) => ({ home_id: HOME, treasure, found_by, found_at: new Date(now() - ago_ * 86_400_000 - 1_800_000).toISOString() })),
@@ -437,7 +443,7 @@ function begin(name: string) {
 
 // ------------------------------------------------------------ kept on the phone
 
-const SLICES = ['home', 'members', 'cat', 'quests', 'completions', 'inventory', 'activity', 'scores', 'treasures', 'quilt'] as const;
+const SLICES = ['home', 'members', 'cat', 'quests', 'completions', 'doneBefore', 'inventory', 'activity', 'scores', 'treasures', 'quilt'] as const;
 let saving: ReturnType<typeof setTimeout> | null = null;
 
 function save() {
@@ -445,12 +451,12 @@ function save() {
   saving = null;
   const s = get();
   if (!s.home || !s.cat) return;
-  // like the server: finished one-off quests and old stitches are tidied away
+  // like the server: finished one-off quests are tidied away, the days they were done stay
   const old = addDays(today(), -60);
   const gone = new Set(s.quests.filter((q) => q.repeat === 'once' && s.completions.some((c) => c.quest_id === q.id && c.day < addDays(today(), -3))).map((q) => q.id));
   const state = Object.fromEntries(SLICES.map((k) => [k, s[k]]));
   try {
-    localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), secret, nextId, noteNo, state: { ...state, quests: s.quests.filter((q) => !gone.has(q.id)), completions: s.completions.filter((c) => c.day >= old && !gone.has(c.quest_id)) } }));
+    localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), secret, nextId, noteNo, state: { ...state, quests: s.quests.filter((q) => !gone.has(q.id)), completions: s.completions.filter((c) => c.day >= old), doneBefore: s.doneBefore + s.completions.filter((c) => c.day < old).length } }));
   } catch {
     // the phone is full: keep playing, it just won't be remembered
   }
@@ -487,7 +493,7 @@ export function resumeDemo(): boolean {
     if (!kept.state.home || !kept.state.cat || !kept.state.members.length) return false;
     startDemo();
     ({ secret, nextId, noteNo } = kept);
-    set(kept.state);
+    set({ ...kept.state, doneBefore: kept.state.doneBefore ?? 0 }); // homes from before this was counted
     catchUp(kept.at);
     set({ cat: fresh() });
     if (get().members.length < 2) partnerJoins();

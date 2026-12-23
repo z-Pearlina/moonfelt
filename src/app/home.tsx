@@ -208,6 +208,7 @@ export default function HomeScreen() {
   useEffect(() => {
     if (!focused || !awake || covered) return;
     let last = '';
+    let on = true;
     let id: ReturnType<typeof setTimeout>;
     const later = (ms: number) => {
       id = setTimeout(async () => {
@@ -216,11 +217,15 @@ export default function HomeScreen() {
           last = act.id;
           await scene.play(act.play(props.current), true);
         }
-        later(4500 + Math.random() * 8000);
+        // the page may have changed while she was at it
+        if (on) later(4500 + Math.random() * 8000);
       }, ms);
     };
     later(7000 + Math.random() * 4000);
-    return () => clearTimeout(id);
+    return () => {
+      on = false;
+      clearTimeout(id);
+    };
   }, [focused, awake, covered, scene]);
 
   // bedtime: she always sleeps on her rug
@@ -462,7 +467,10 @@ export default function HomeScreen() {
     }
     const long = ms > 1500;
     if (ms > 2500) happened('cuddle');
-    if (!nextTip(0, 'That was lovely! Now… is there fish?')) speak(tap ? 'Prrrt?' : long ? 'Purrr… don’t stop' : 'Prrrt!', 1800);
+    // someone may have fed her already, then the toys are next
+    const full = live.food > 94;
+    if (!nextTip(0, full ? 'That was lovely! Press Play, I have toys!' : 'That was lovely! Now… is there fish?')) speak(tap ? 'Prrrt?' : long ? 'Purrr… don’t stop' : 'Prrrt!', 1800);
+    else if (full) setPrefs({ tip: 2 });
     void scene.play(async (c) => {
       await c.wait(long ? 900 : 650);
       purr(false);
@@ -476,7 +484,7 @@ export default function HomeScreen() {
     if (scene.busy.current) return;
     if (live.food > 94) {
       // no fish wasted on a full tummy
-      speak('I’m so full… look at this tummy!', 2600);
+      if (!nextTip(1, 'I’m so full! Press Play, I have toys!')) speak('I’m so full… look at this tummy!', 2600);
       void scene.play(async (c) => { await c.act('giggle', 900); await c.act('wash', 1500); });
       return;
     }

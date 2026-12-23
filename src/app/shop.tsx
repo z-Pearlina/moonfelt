@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { useIsFocused } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
@@ -20,6 +20,7 @@ import { friendlyError } from '@/lib/errors';
 import { MEDICINE_COST, ROOMS, SCARVES } from '@/lib/game';
 import { play } from '@/lib/sound';
 import { useStore } from '@/lib/store';
+import { countIn, SETS } from '@/lib/treasures';
 import type { RoomTheme, Scarf } from '@/lib/types';
 import { fonts, useSkin, wool } from '@/theme';
 
@@ -28,8 +29,8 @@ export default function ShopScreen() {
   const { width } = useWindowDimensions();
   const focused = useIsFocused();
   const skin = useSkin();
-  const { cat, inventory, buyItem, equipItem, toast } = useStore(
-    useShallow((s) => ({ cat: s.cat, inventory: s.inventory, buyItem: s.buyItem, equipItem: s.equipItem, toast: s.toast })),
+  const { cat, inventory, treasures, buyItem, equipItem, toast } = useStore(
+    useShallow((s) => ({ cat: s.cat, inventory: s.inventory, treasures: s.treasures, buyItem: s.buyItem, equipItem: s.equipItem, toast: s.toast })),
   );
   const [busy, setBusy] = useState(false);
   const [scarf, setScarf] = useState<Scarf | null>(null);
@@ -44,6 +45,8 @@ export default function ShopScreen() {
   const trying = scarf && scarf !== cat.scarf ? { item: `scarf:${scarf}`, name: `${SCARVES.find((s) => s.id === scarf)?.name} scarf`, price: SCARVES.find((s) => s.id === scarf)?.price ?? 0, use: 'Wear it' } : room && room !== cat.room ? { item: `room:${room}`, name: `${paper.name} wallpaper`, price: paper.price, use: 'Hang it' } : null;
   const owned = trying ? inventory.includes(trying.item) : false;
   const short = trying && !owned ? Math.max(0, trying.price - cat.fish) : 0;
+  // some scarves can't be bought: they are the present for a full set of treasures
+  const set = scarf && !owned ? SCARVES.find((s) => s.id === scarf)?.set : undefined;
 
   const take = async () => {
     if (!trying || busy) return;
@@ -94,7 +97,17 @@ export default function ShopScreen() {
           <RoomPreview width={W - 16} room={papered} scarf={wearing} mood={cheer?.mood ?? 'idle'} moodKey={cheer?.key ?? 0} active={focused} />
           {trying ? (
             <Animated.View entering={FadeInDown.springify().damping(14)} style={{ position: 'absolute', left: 30, right: 30, bottom: -14, alignItems: 'center' }}>
-              {short ? (
+              {set !== undefined && trying ? (
+                <Squish onPress={() => router.replace('/album')} accessibilityLabel={`The ${trying.name} is a present for all six treasures ${SETS[set].name.toLowerCase()}. Open the album`}>
+                  <Felt color={skin.night ? skin.felt : '#FFF6E6'} stitch={wool.orange} radius={20} inset={5} thick={2} style={styles.present}>
+                    <Image source={ART.gift} style={{ width: 34, height: 34 }} contentFit="contain" />
+                    <View style={{ flexShrink: 1 }}>
+                      <Strong style={{ fontSize: 15 }}>Not for sale, it’s a present!</Strong>
+                      <Small>For all 6 treasures {SETS[set].name.toLowerCase()}</Small>
+                    </View>
+                  </Felt>
+                </Squish>
+              ) : short ? (
                 <Felt color={skin.night ? skin.felt : '#FFF6E6'} stitch={wool.coral} radius={20} inset={5} thick={2} style={{ paddingHorizontal: 18, paddingVertical: 11 }}>
                   <Strong style={{ fontSize: 15 }}>
                     {short} more fish for the {trying.name}
@@ -127,6 +140,7 @@ export default function ShopScreen() {
                     id={s.id}
                     name={s.name}
                     price={s.price}
+                    found={s.set === undefined ? undefined : countIn(treasures, s.set)}
                     owned={inventory.includes(`scarf:${s.id}`)}
                     on={cat.scarf === s.id}
                     trying={wearing === s.id}
@@ -176,19 +190,20 @@ export default function ShopScreen() {
   );
 }
 
-function PriceTag({ on, owned, price, label }: { on: boolean; owned: boolean; price: number; label: string }) {
-  const text = on ? label : owned ? 'Yours' : String(price);
+/** What it costs, or how many of its six treasures are found. */
+function PriceTag({ on, owned, price, found, label }: { on: boolean; owned: boolean; price: number; found?: number; label: string }) {
+  const text = on ? label : owned ? 'Yours' : found === undefined ? String(price) : `${found}/6`;
   return (
     <View style={[styles.price, { backgroundColor: on ? wool.sageDeep : '#F3DDBB' }]}>
       <Text style={{ fontFamily: fonts.bold, fontSize: 12, lineHeight: 16, color: on ? '#FFFFFF' : '#5A3B2A' }} maxFontSizeMultiplier={1.1}>
         {text}
       </Text>
-      {!on && !owned ? <Image source={ART.coin} style={{ width: 16, height: 16 }} contentFit="contain" /> : null}
+      {!on && !owned ? <Image source={found === undefined ? ART.coin : ART.gift} style={{ width: 16, height: 16 }} contentFit="contain" /> : null}
     </View>
   );
 }
 
-function Hanger({ x, y, w, id, name, price, owned, on, trying, onPress }: { x: number; y: number; w: number; id: Scarf; name: string; price: number; owned: boolean; on: boolean; trying: boolean; onPress: () => void }) {
+function Hanger({ x, y, w, id, name, price, found, owned, on, trying, onPress }: { x: number; y: number; w: number; id: Scarf; name: string; price: number; found?: number; owned: boolean; on: boolean; trying: boolean; onPress: () => void }) {
   const s = useSkin();
   const r = useSharedValue(0);
   const swing = useAnimatedStyle(() => ({ transform: [{ rotate: `${r.value}deg` }] }));
@@ -198,7 +213,7 @@ function Hanger({ x, y, w, id, name, price, owned, on, trying, onPress }: { x: n
         r.value = withSequence(withTiming(-9, { duration: 110 }), withSpring(0, { stiffness: 60, damping: 3.5, mass: 0.7 }));
         onPress();
       }}
-      accessibilityLabel={`${name} scarf, ${on ? 'wearing' : owned ? 'yours' : `${price} fish`}`}
+      accessibilityLabel={`${name} scarf, ${on ? 'wearing' : owned ? 'yours' : found === undefined ? `${price} fish` : `a present for six treasures, ${found} found`}`}
       style={{ position: 'absolute', left: x, top: y, width: w, alignItems: 'center' }}
     >
       <Animated.View style={[{ alignItems: 'center', transformOrigin: ['50%', 16, 0] }, swing]}>
@@ -208,7 +223,7 @@ function Hanger({ x, y, w, id, name, price, owned, on, trying, onPress }: { x: n
         <Image source={ART.peg} style={{ position: 'absolute', top: 0, width: 38, height: 38 }} contentFit="contain" />
       </Animated.View>
       <Strong style={{ fontSize: 14, lineHeight: 18, marginTop: 5, color: trying ? s.ink : s.ink2 }}>{name}</Strong>
-      <PriceTag on={on} owned={owned} price={price} label="Wearing" />
+      <PriceTag on={on} owned={owned} price={price} found={found} label="Wearing" />
     </Squish>
   );
 }
@@ -238,6 +253,7 @@ function Swatch({ size, colors, name, price, owned, on, trying, onPress }: { siz
 
 const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16 },
+  present: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 13, paddingRight: 18, paddingVertical: 9 },
   purse: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 10, paddingRight: 17, height: 46 },
   swatches: { flexDirection: 'row', justifyContent: 'space-between' },
   price: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 3, height: 22, paddingHorizontal: 9, borderRadius: 7, boxShadow: '0px 1.5px 2px rgba(60,28,12,0.25)' },

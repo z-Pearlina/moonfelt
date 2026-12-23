@@ -1,8 +1,8 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import Animated, { Easing, FadeIn, LinearTransition, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import { FlatList, Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import Animated, { Easing, FadeIn, LinearTransition, type SharedValue, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { useIsFocused } from 'expo-router';
@@ -124,7 +124,7 @@ export default function QuestsScreen() {
         </View>
         {/* she peeks over the card and cheers you on */}
         {cat && cat.status !== 'away' ? (
-          <View pointerEvents="none" style={{ position: 'absolute', right: 26, bottom: -3, width: 150, height: 150, borderBottomRightRadius: 50, overflow: 'hidden' }}>
+          <View pointerEvents="none" style={{ position: 'absolute', right: 26, bottom: -3, width: 150, height: 150, borderBottomRightRadius: 80, overflow: 'hidden' }}>
             <View style={{ position: 'absolute', left: -26, top: 6 }}>
               <CatView size={catS} mood={cheer?.mood ?? (cat.asleep ? 'droop' : 'idle')} moodKey={cheer?.key ?? 0} scarf={cat.scarf} active={focused} light={skin.night ? { amb: [0.8, 0.76, 0.84], lamp: [0.1, 0.06, 0.02], glow: 0.7 } : undefined} />
             </View>
@@ -274,9 +274,64 @@ function Progress({ value, width }: { value: number; width: number }) {
   );
 }
 
+type Row = { x: number; mid: number; width: number };
+
+/** The rows of a title as a browser laid them out (phones report them by themselves). */
+function rowsInBrowser(node: HTMLElement): Row[] {
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  const box = node.getBoundingClientRect();
+  const scale = box.width / (node.offsetWidth || 1) || 1;
+  const rows: Row[] = [];
+  for (const r of range.getClientRects()) {
+    const row = { x: (r.left - box.left) / scale, mid: (r.top + r.height / 2 - box.top) / scale, width: r.width / scale };
+    // one row may come in pieces
+    const same = rows.find((o) => Math.abs(o.mid - row.mid) < 4);
+    if (same) {
+      const end = Math.max(same.x + same.width, row.x + row.width);
+      same.x = Math.min(same.x, row.x);
+      same.width = end - same.x;
+    } else rows.push(row);
+  }
+  return rows;
+}
+
+/** A finished quest is crossed out with a thread that follows the title from row to row. */
+function QuestTitle({ text, done, sewn, color }: { text: string; done: boolean; sewn: SharedValue<number>; color: string }) {
+  const s = useSkin();
+  const [rows, setRows] = useState<Row[]>([]);
+  const total = rows.reduce((n, r) => n + r.width + 4, 0);
+  return (
+    <View style={{ alignSelf: 'flex-start', maxWidth: '100%' }}>
+      <Strong
+        numberOfLines={2}
+        style={{ color: done ? s.ink2 : s.ink }}
+        onTextLayout={(e) => setRows(e.nativeEvent.lines.slice(0, 2).map((l) => ({ x: l.x, mid: l.y + l.height / 2, width: l.width })))}
+        onLayout={Platform.OS === 'web' ? (e) => setRows(rowsInBrowser((e.nativeEvent as unknown as { target: HTMLElement }).target).slice(0, 2)) : undefined}
+      >
+        {text}
+      </Strong>
+      {rows.map((row, i) => (
+        <CrossedRow key={i} row={row} from={rows.slice(0, i).reduce((n, r) => n + r.width + 4, 0)} total={total} sewn={sewn} color={color} />
+      ))}
+    </View>
+  );
+}
+
+function CrossedRow({ row, from, total, sewn, color }: { row: Row; from: number; total: number; sewn: SharedValue<number>; color: string }) {
+  const w = row.width + 4;
+  const thread = useAnimatedStyle(() => ({ width: Math.max(0, Math.min(w, sewn.value * total - from)) }));
+  return (
+    <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: row.x, top: row.mid - 6.5, height: 14, overflow: 'hidden' }, thread]}>
+      <View style={{ width: w, height: 14 }}>
+        <Seam d={`M2 7H${w - 2}`} w={w} h={14} color={color} width={2.4} dash={[8, 5]} />
+      </View>
+    </Animated.View>
+  );
+}
+
 function QuestPatch({ q, index, owner, onPress, onLongPress }: { q: QuestView; index: number; owner: string; onPress: () => void; onLongPress: () => void }) {
   const s = useSkin();
-  const [w, setW] = useState(0);
   const on = q.doneToday;
   const sewn = useSharedValue(on ? 1 : 0);
   const drop = useSharedValue(on ? 1 : 0);
@@ -285,7 +340,6 @@ function QuestPatch({ q, index, owner, onPress, onLongPress }: { q: QuestView; i
     sewn.value = on ? withDelay(180, withTiming(1, { duration: 520, easing: Easing.inOut(Easing.quad) })) : withTiming(0, { duration: 200 });
   }, [on, drop, sewn]);
   const button = useAnimatedStyle(() => ({ opacity: Math.min(1, drop.value * 2), transform: [{ translateY: (1 - drop.value) * -26 }, { scale: 1.5 - drop.value * 0.5 }, { rotate: `${(1 - drop.value) * -150}deg` }] }));
-  const strike = useAnimatedStyle(() => ({ width: sewn.value * (w + 4) }));
   const color = MEMBER_WOOL[index];
   return (
     <Animated.View layout={LinearTransition.springify().damping(18).stiffness(180)}>
@@ -310,16 +364,7 @@ function QuestPatch({ q, index, owner, onPress, onLongPress }: { q: QuestView; i
             </Animated.View>
           </View>
           <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-            <View style={{ alignSelf: 'flex-start', maxWidth: '100%' }} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
-              <Strong numberOfLines={2} style={{ color: on ? s.ink2 : s.ink }}>
-                {q.title}
-              </Strong>
-              <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, top: 4, height: 14, overflow: 'hidden' }, strike]}>
-                <View style={{ width: w + 4, height: 14 }}>
-                  <Seam d={`M2 7H${w + 2}`} w={w + 4} h={14} color={color.base} width={2.4} dash={[8, 5]} />
-                </View>
-              </Animated.View>
-            </View>
+            <QuestTitle text={q.title} done={on} sewn={sewn} color={color.base} />
             <Small numberOfLines={1} style={{ color: s.night ? s.ink2 : color.deep }}>
               {english(`${owner} · ${q.repeat === 'daily' ? 'every day' : 'once'}`)}
             </Small>

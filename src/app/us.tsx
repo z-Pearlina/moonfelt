@@ -18,7 +18,7 @@ import { Body, Heading, Small, Strong } from '@/components/felt/text';
 import { PageHead } from '@/components/PageHead';
 import { english } from '@/lib/bidi';
 import { APP_NAME } from '@/lib/brand';
-import { isPractice } from '@/lib/demo';
+import { isPractice, TO_REAL_PARTNER } from '@/lib/demo';
 import { friendlyError } from '@/lib/errors';
 import { levelOf, levelProgress, stageName } from '@/lib/game';
 import { useNow, useStreak } from '@/lib/hooks';
@@ -50,7 +50,7 @@ export default function UsScreen() {
       members: st.members,
       userId: st.userId,
       activity: st.activity,
-      completions: st.completions,
+      done: st.doneBefore + st.completions.length,
       renameCat: st.renameCat,
       setDisplayName: st.setDisplayName,
       leaveHome: st.leaveHome,
@@ -66,7 +66,7 @@ export default function UsScreen() {
   const [writing, setWriting] = useState(write === '1');
   const [all, setAll] = useState(false);
   if (!s.home || !s.cat) return <Linen />;
-  const { home, cat, members, userId } = s;
+  const { home, cat, members, userId, done } = s;
   const me = members.find((m) => m.user_id === userId);
   const partner = members.find((m) => m.user_id !== userId);
   const level = levelOf(cat.xp);
@@ -114,7 +114,7 @@ export default function UsScreen() {
   return (
     <Linen>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: insets.top + 14, paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 10) + 28, gap: 18 }}>
-        <PageHead title="Us" sub={alone ? 'Your partner is still missing' : `You, your partner and ${cat.name}`} />
+        <PageHead title="Us" sub={alone ? 'Your partner is still missing' : `You, ${theirName(partner?.display_name)} and ${cat.name}`} />
 
         {/* two buttons on one thread */}
         <View style={{ height: 150 }}>
@@ -173,7 +173,7 @@ export default function UsScreen() {
           <Felt radius={26} inset={8} style={styles.card}>
             <Heading style={{ textAlign: 'center' }}>Your partner is pretend for now</Heading>
             <Small style={{ textAlign: 'center' }}>
-              {english(cat.name)} lives on this phone, and everything you do is kept here. To raise a kitten with your real partner, give the app its own free home online. The README shows how.
+              {english(cat.name)} lives on this phone, and everything you do is kept here. {TO_REAL_PARTNER}
             </Small>
           </Felt>
         ) : (
@@ -199,7 +199,16 @@ export default function UsScreen() {
               </View>
             </View>
             {me?.note ? <Small numberOfLines={2}>You wrote: {me.note}</Small> : null}
-            <FeltButton small label={partner?.note ? 'Write back' : 'Write a note'} color={wool.blueDeep} onPress={() => setWriting(true)} />
+            <FeltButton
+              small
+              label={partner?.note ? 'Write back' : 'Write a note'}
+              color={wool.blueDeep}
+              onPress={() => {
+                // whoever answers a letter here has read it: it needn't wait on the rug anymore
+                if (partner?.note_at) setPrefs({ readNote: partner.note_at });
+                setWriting(true);
+              }}
+            />
           </Felt>
         )}
 
@@ -217,7 +226,7 @@ export default function UsScreen() {
           </View>
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <Stat art="sun" value={days} label={days === 1 ? 'day together' : 'days together'} />
-            <Stat art="btn_orange" value={s.completions.length} label={s.completions.length === 1 ? 'quest done' : 'quests done'} />
+            <Stat art="btn_orange" value={done} label={done === 1 ? 'quest done' : 'quests done'} />
             <Stat art="spool_o" value={streak} label="day streak" />
           </View>
         </Felt>

@@ -108,7 +108,7 @@ export default function JoinScreen() {
                   ))}
                 </View>
               ) : (
-                <Body style={{ textAlign: 'center' }}>Two people already live in this home.</Body>
+                <Body style={{ textAlign: 'center' }}>Two people already live in this home. Is one of them you, on a new phone or after reinstalling? Then come back in half an hour to take your place again.</Body>
               )
             ) : null}
           </Felt>

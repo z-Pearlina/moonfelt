@@ -11,7 +11,7 @@ import { OnboardingScreen } from '@/components/Onboarding';
 import { RoomPreview } from '@/components/room/RoomPreview';
 import { english } from '@/lib/bidi';
 import { APP_NAME } from '@/lib/brand';
-import { isPractice } from '@/lib/demo';
+import { isPractice, TO_REAL_PARTNER } from '@/lib/demo';
 import { enterHome } from '@/lib/nav';
 import { requestNotifications } from '@/lib/notifications';
 import { play } from '@/lib/sound';
@@ -53,7 +53,7 @@ export default function InviteScreen() {
       {isPractice() ? (
         <Felt radius={26} inset={8} style={{ paddingHorizontal: 22, paddingVertical: 20, gap: 6 }}>
           <Strong>Your partner is pretend for now</Strong>
-          <Small>Your kitten lives on this phone for now. The README shows how to give the app its own free home online, so your real partner can join.</Small>
+          <Small>Your kitten lives on this phone for now. {TO_REAL_PARTNER}</Small>
         </Felt>
       ) : (
         <>

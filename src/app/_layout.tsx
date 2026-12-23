@@ -4,12 +4,13 @@ import { router, Stack, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Platform, ScrollView, View } from 'react-native';
+import { AppState, Platform, ScrollView, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { CatView } from '@/components/cat/CatView';
 import { CAT_TEXTURES } from '@/components/cat/textures';
-import { FeltButton } from '@/components/felt/controls';
+import { FeltButton, TextLink } from '@/components/felt/controls';
 import { Felt, Linen } from '@/components/felt/Felt';
 import { AskHost, ToastHost } from '@/components/felt/overlays';
 import { Body, Heading, Small, Title } from '@/components/felt/text';
@@ -17,11 +18,12 @@ import { preloadTextures } from '@/components/gl/images';
 import { ROOM_TEXTURES } from '@/components/room/Room';
 import { useDaylight } from '@/lib/daylight';
 import { resumeDemo, startDemo, tellPreview } from '@/lib/demo';
+import { NO_CONNECTION } from '@/lib/errors';
 import { useLevelUps } from '@/lib/hooks';
 import { usePrefs } from '@/lib/prefs';
 import { useStore } from '@/lib/store';
 import { isConfigured } from '@/lib/supabase';
-import { DAY, fontFiles, NIGHT, SkinContext, wool } from '@/theme';
+import { DAY, fontFiles, NIGHT, SkinContext, useSkin } from '@/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -106,14 +108,36 @@ export default function RootLayout() {
 
 /** No server yet, or no connection: always a way forward, never a dead end. */
 function BootError() {
-  const needsSetup = useStore((s) => s.needsSetup);
-  const bootError = useStore((s) => s.bootError);
-  const boot = useStore((s) => s.boot);
+  const s = useSkin();
+  const needsSetup = useStore((st) => st.needsSetup);
+  const bootError = useStore((st) => st.bootError);
+  const boot = useStore((st) => st.boot);
+  const [busy, setBusy] = useState(false);
+  const offline = bootError === NO_CONNECTION;
+
+  // the connection may come back by itself, so keep knocking
+  useEffect(() => {
+    if (needsSetup) return;
+    const id = setInterval(() => void boot(), 10_000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void boot();
+    });
+    return () => {
+      clearInterval(id);
+      sub.remove();
+    };
+  }, [needsSetup, boot]);
+
   return (
     <Linen>
       <SafeAreaView style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={{ padding: 22, gap: 18, flexGrow: 1, justifyContent: 'center' }}>
-          <Title>{needsSetup ? 'Almost there' : 'Hmm…'}</Title>
+          {needsSetup ? null : (
+            <View style={{ alignItems: 'center', height: 232 }}>
+              <CatView ground size={250} mood="sleep" scarf="mint" active light={s.night ? { amb: [0.85, 0.8, 0.87], lamp: [0.1, 0.06, 0.02], glow: 0.7 } : undefined} />
+            </View>
+          )}
+          <Title style={needsSetup ? undefined : { textAlign: 'center' }}>{needsSetup ? 'Almost there' : offline ? 'The internet is napping' : 'Hmm…'}</Title>
           {needsSetup ? (
             <>
               <Body>The app isn’t connected to your Supabase project yet. You can already play with a pretend partner.</Body>
@@ -130,9 +154,16 @@ function BootError() {
             </>
           ) : (
             <>
-              <Body>{bootError}</Body>
-              <FeltButton label="Try again" onPress={() => void boot()} />
-              <FeltButton label="Play with a pretend partner" color={wool.blueDeep} onPress={() => startDemo()} />
+              <Body style={{ textAlign: 'center' }}>{offline ? 'Your kitten is safe at home. This page keeps trying, and lets you in as soon as there is a connection.' : bootError}</Body>
+              <FeltButton
+                label="Try again"
+                loading={busy}
+                onPress={() => {
+                  setBusy(true);
+                  void boot().finally(() => setBusy(false));
+                }}
+              />
+              <TextLink label="Play with a pretend partner instead" onPress={() => (resumeDemo() ? undefined : startDemo())} />
             </>
           )}
         </ScrollView>

@@ -26,7 +26,7 @@ test('days and dates', () => {
 
 test('greetings follow the clock', () => {
   const at = (h: number) => todFromDate(new Date(2026, 10, 27, h, 0));
-  expect([at(7), at(13), at(18), at(22), at(3)]).toEqual(['morning', 'day', 'evening', 'night', 'night']);
+  expect([at(7), at(13), at(18), at(22), at(23), at(3)]).toEqual(['morning', 'day', 'evening', 'evening', 'night', 'night']);
   for (const t of ['morning', 'day', 'evening', 'night'] as const) expect(greeting(t, 'Zineb')).toMatch(/Zineb/);
 });
 

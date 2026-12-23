@@ -1,4 +1,4 @@
-// Runs both migrations inside PGlite (Postgres in WebAssembly) with a
+// Runs every migration inside PGlite (Postgres in WebAssembly) with a
 // Supabase-like setup, then checks the game rules, security and edge cases.
 //
 //   npm install --no-save @electric-sql/pglite
@@ -11,6 +11,7 @@ const db = new PGlite();
 const read = (name) => readFileSync(new URL(`../migrations/${name}.sql`, import.meta.url), 'utf8');
 const MIGRATION = read('20261127000000_home_cat_and_quests');
 const GAMES = read('20261223000000_games_and_keepsakes');
+const HISTORY = read('20261224000000_history_that_stays');
 
 await db.exec(`
   create schema auth;
@@ -351,6 +352,19 @@ assert.equal(await count('note'), 1);
 assert.equal(await count('wish'), 2);
 console.log('wishes and notes ok');
 
+// ---------------------------------------------------------------- history that stays
+await db.exec('set role supa;\n' + HISTORY + '\nreset role;');
+const done = async () => one(await as(U2, 'select count(*)::int as n from public.quest_completions')).n;
+const chore = one(await as(U1, `insert into public.quests (home_id, owner_id, title, reward, repeat) values ($1, $2, 'Hang up the picture', 2, 'once') returning id`, [hid, U1])).id;
+const doneBefore = await done();
+await as(U1, 'select public.complete_quest($1)', [chore]);
+assert.equal(await done(), doneBefore + 1);
+await as(U2, 'delete from public.quests where id = $1', [chore]);
+assert.equal(await done(), doneBefore + 1, 'a finished quest still counts after it is removed');
+await fails(as(U1, 'select public.undo_quest($1)', [chore]), 'quest_not_found');
+await fails(as(U1, 'delete from public.quest_completions where quest_id = $1', [chore]), 'permission denied');
+console.log('history ok');
+
 // ---------------------------------------------------------------- reclaim and leave
 await fails(as(U3, 'select public.reclaim_spot($1, $2, $3)', [home.code, U2, 'Amine']), 'member_active');
 await su(`update public.home_members set last_seen = now() - interval '2 hours' where user_id = $1`, [U2]);
@@ -365,8 +379,10 @@ assert.ok((await as(U3, 'select * from public.treasures where found_by = $1', [U
 await as(U3, 'select public.leave_home()');
 assert.equal((await as(U1, 'select * from public.home_members')).rows.length, 1);
 assert.equal((await as(U1, 'select * from public.game_scores where user_id = $1', [U3])).rows.length, 0);
+assert.equal(one(await as(U1, `select detail ->> 'name' as name from public.activity where kind = 'left'`)).name, 'Amine', 'the log knows who left');
 await as(U1, 'select public.leave_home()');
 assert.equal(one(await su('select count(*)::int as n from public.homes')).n, 0, 'empty home deleted');
+assert.equal(one(await su('select count(*)::int as n from public.quest_completions')).n, 0, 'and everything in it');
 console.log('reclaim/leave ok');
 
 // ---------------------------------------------------------------- anon cannot call anything
