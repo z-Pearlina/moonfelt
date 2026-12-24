@@ -10,6 +10,7 @@ type Change = { event: string; table: string; heard: (p: { new?: unknown; old?: 
 const mockRows: Record<string, unknown> = {};
 const mockChanges: Change[] = [];
 let mockLive: ((p: unknown) => void) | null = null;
+let mockLine = 'joined';
 const mockAuth = { getSession: jest.fn(), signInAnonymously: jest.fn(), refreshSession: jest.fn(), signOut: jest.fn() };
 
 jest.mock('@/lib/supabase', () => {
@@ -20,7 +21,9 @@ jest.mock('@/lib/supabase', () => {
     return chain;
   };
   const channel = {
-    state: 'joined',
+    get state() {
+      return mockLine;
+    },
     on(kind: string, filter: { event: string; table: string }, heard: (p: unknown) => void) {
       if (kind === 'system') mockLive = heard;
       else mockChanges.push({ ...filter, heard });
@@ -43,6 +46,7 @@ const happens = (table: string, event: string, row: unknown) => mockChanges.filt
 beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
+  mockLine = 'joined';
   Object.assign(mockRows, {
     homes: { id: 'h', code: 'HZNBJ7', timezone: 'Africa/Algiers', created_by: 'me', created_at: at } as Home,
     home_members: [member('me', 'Zineb'), member('you', 'Amine')],
@@ -112,6 +116,17 @@ describe('two phones', () => {
     mockRows.quests = [{ id: 'q', home_id: 'h', owner_id: 'you', title: 'Run', reward: 6, repeat: 'once', created_by: 'you', created_at: at }];
     mockLive?.({ extension: 'postgres_changes', status: 'ok' });
     await jest.advanceTimersByTimeAsync(20);
+    expect(state().quests).toHaveLength(1);
+  });
+
+  test('while the live line is broken, the app looks for news every minute', async () => {
+    await state().leaveHome();
+    await state().loadHome('h');
+    mockRows.quests = [{ id: 'q', home_id: 'h', owner_id: 'you', title: 'Run', reward: 6, repeat: 'once', created_by: 'you', created_at: at }];
+    await jest.advanceTimersByTimeAsync(61_000);
+    expect(state().quests).toHaveLength(0); // the line is fine: nothing to ask for
+    mockLine = 'errored';
+    await jest.advanceTimersByTimeAsync(61_000);
     expect(state().quests).toHaveLength(1);
   });
 

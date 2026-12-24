@@ -74,6 +74,7 @@ const LOG = 200;
 let channel: RealtimeChannel | null = null;
 /** the home our channel listens to */
 let tuned: string | null = null;
+let lookout: ReturnType<typeof setInterval> | null = null;
 let starting: Promise<void> | null = null;
 let toastId = 0;
 
@@ -153,6 +154,10 @@ export const useStore = create<State & Actions>()((set, get) => {
     if (channel && tuned === homeId && channel.state === 'joined') return;
     if (channel) void supabase.removeChannel(channel);
     tuned = homeId;
+    // the live line may be down for longer than a moment. Until it is back, look for news every minute
+    lookout ??= setInterval(() => {
+      if (channel && channel.state !== 'joined' && AppState.currentState !== 'background') void get().reload();
+    }, 60_000);
     const f = `home_id=eq.${homeId}`;
     channel = supabase
       .channel(`home:${homeId}:${Date.now()}`)
@@ -228,6 +233,8 @@ export const useStore = create<State & Actions>()((set, get) => {
     if (channel) void supabase.removeChannel(channel);
     channel = null;
     tuned = null;
+    if (lookout) clearInterval(lookout);
+    lookout = null;
     void cancelAllCatNotifications();
     set({ ...EMPTY });
   };
